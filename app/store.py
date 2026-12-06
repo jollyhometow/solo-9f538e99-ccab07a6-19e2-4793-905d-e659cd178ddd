@@ -45,6 +45,7 @@ LAST_ACTION_LABELS = {
     "write": "页面写入新路径",
     "invalidate": "页面失效",
     "prewarm": "快照预热",
+    "relocate": "源站核验换址",
 }
 
 RUN_STATUS_LABELS = {
@@ -85,6 +86,9 @@ if tonumber(ARGV[2]) <= tonumber(ARGV[3]) then
 end
 redis.call('SET', KEYS[1], ARGV[1])
 redis.call('EXPIREAT', KEYS[1], ARGV[2])
+-- Bump the generation too: a restore must void any relocate that read the
+-- entry before it expired and was recreated here.
+redis.call('HINCRBY', KEYS[2], 'generation', 1)
 redis.call('HSET', KEYS[2],
   'prewarmed', '1',
   'last_action', 'prewarm',
@@ -121,6 +125,35 @@ redis.call('HSET', KEYS[2],
   'last_action_at', ARGV[1])
 redis.call('HDEL', KEYS[2], 'expires_at', 'path')
 return existed
+"""
+
+RELOCATE_LUA = """
+-- Compare-and-swap one cached path after origin verification.
+-- KEYS[1] tile key, KEYS[2] metadata key
+-- ARGV[1] expected current path, ARGV[2] new path,
+-- ARGV[3] expected generation, ARGV[4] now epoch
+--
+-- The swap lands only when the entry is exactly the one the caller read:
+-- same value AND same generation.  Expiry/invalidation remove the key
+-- ('gone'); any rewrite bumps the generation, so even a rewrite back to
+-- the original value is caught ('changed').  KEEPTTL preserves the Redis
+-- expiry moment recorded on the key.
+local current = redis.call('GET', KEYS[1])
+if not current then
+  return {'gone', ''}
+end
+local generation = redis.call('HGET', KEYS[2], 'generation') or '0'
+if current ~= ARGV[1] or generation ~= ARGV[3] then
+  return {'changed', current}
+end
+redis.call('SET', KEYS[1], ARGV[2], 'KEEPTTL')
+redis.call('HINCRBY', KEYS[2], 'generation', 1)
+redis.call('HSET', KEYS[2],
+  'touched', '1',
+  'last_action', 'relocate',
+  'last_action_at', ARGV[4],
+  'path', ARGV[2])
+return {'swapped', ''}
 """
 
 REFRESH_LOCK_LUA = """
@@ -249,6 +282,7 @@ class TileStore:
         self._prewarm_script = client.register_script(PREWARM_LUA)
         self._write_script = client.register_script(WRITE_LUA)
         self._invalidate_script = client.register_script(INVALIDATE_LUA)
+        self._relocate_script = client.register_script(RELOCATE_LUA)
 
     # -- keys ---------------------------------------------------------------
     def tile_key(self, tile_id: str) -> str:
@@ -279,6 +313,29 @@ class TileStore:
             args=[now],
         )
         return bool(_int(existed))
+
+    def relocate_tile(
+        self,
+        tile_id: str,
+        *,
+        expected_path: str,
+        new_path: str,
+        expected_generation: int,
+        now: int,
+    ) -> tuple[str, str | None]:
+        """CAS the cached path after origin verification.
+
+        Returns ``(status, current_value)`` with status one of ``swapped``,
+        ``gone`` (expired/invalidated since the read) or ``changed``
+        (rewritten since the read, even back to the same value).
+        """
+        raw = self._relocate_script(
+            keys=[self.tile_key(tile_id), self.meta_key(tile_id)],
+            args=[expected_path, new_path, expected_generation, now],
+        )
+        status = _text(raw[0]) if raw else "error"
+        current = _text(raw[1]) if raw and len(raw) > 1 else None
+        return status, current or None
 
     # -- inspection ---------------------------------------------------------
     def inspect_tile(self, tile_id: str, now: int) -> TileState:

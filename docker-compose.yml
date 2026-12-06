@@ -12,13 +12,35 @@ services:
       timeout: 2s
       retries: 10
 
+  origin:
+    build: ./origin
+    environment:
+      # Demo source site after re-versioning: v2 files are retired (404),
+      # v3/v4 are live (200).
+      ORIGIN_LIVE_PREFIXES: /tiles/v3/,/tiles/v4/
+      # Response delay in ms; raise it (e.g. 3000) to rehearse the panel's
+      # probe-deadline handling, or use ?delay_ms= per request.
+      ORIGIN_RESPONSE_DELAY_MS: "30"
+    ports:
+      - "127.0.0.1:8000:8000"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 5s
+      timeout: 2s
+      retries: 10
+
   web:
     build: .
     depends_on:
       redis:
         condition: service_healthy
+      origin:
+        condition: service_healthy
     environment:
       REDIS_URL: redis://redis:6379/0
+      # Relocation probes are sent to this one origin; the form only accepts
+      # a path, so the new address always stays on the same source site.
+      ORIGIN_BASE_URL: http://origin:8000
       # Override with your own value in a real deployment.
       SECRET_KEY: change-me
     ports:

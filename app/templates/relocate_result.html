@@ -1,0 +1,84 @@
+{% extends "base.html" %}
+{% block title %}换址结果 · {{ result.tile_id }}{% endblock %}
+{% block content %}
+<h1>换址结果 <span class="tile-id">{{ result.tile_id }}</span></h1>
+<div class="sub">对源站实发 HTTP 探测；只有旧址 404、新址 200 均在核验总时限内确认，才换址。</div>
+
+{% if result.swapped %}
+  <div class="flash ok" style="margin-top:14px">已换址：{{ result.reason }}</div>
+{% else %}
+  <div class="flash danger" style="margin-top:14px">未换址：{{ result.reason }}</div>
+{% endif %}
+
+<section class="panel">
+  <h2>换址请求</h2>
+  <div class="snapshot-meta">
+    <div class="meta-item"><label>瓦片编号</label><div class="v">{{ result.tile_id }}</div></div>
+    <div class="meta-item"><label>旧址（读出时的缓存值）</label><div class="v">{{ result.old_path or '—' }}</div></div>
+    <div class="meta-item"><label>新址（同一源站）</label><div class="v">{{ result.new_path }}</div></div>
+    <div class="meta-item"><label>源站</label><div class="v">{{ result.origin_base_url }}</div></div>
+    <div class="meta-item"><label>核验总时限</label><div class="v">{{ result.deadline_seconds }} 秒</div></div>
+    <div class="meta-item"><label>判定时刻 (UTC)</label><div class="v">{{ result.checked_at|utc }}</div></div>
+  </div>
+  {% if result.swapped %}
+    <div class="small-muted" style="margin-top:12px">
+      已沿用 Redis 原到期时刻：{{ result.expires_at|utc }}
+      {% if result.expires_at %}（剩余 {{ (result.expires_at - now)|ttl }}）{% endif %}；
+      该瓦片已标记为快照后操作，后续预热不会回写旧路径。
+    </div>
+  {% else %}
+    <div class="small-muted" style="margin-top:12px">本次操作未改动缓存。</div>
+  {% endif %}
+</section>
+
+<section class="panel">
+  <h2>实际发出的探测</h2>
+  {% if result.probes %}
+  <table>
+    <thead>
+      <tr>
+        <th style="width:48px">#</th>
+        <th>URL</th>
+        <th>期望</th>
+        <th>实际结果</th>
+        <th>耗时</th>
+        <th>结论</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for probe in result.probes %}
+        <tr>
+          <td class="ttl">{{ loop.index }}</td>
+          <td class="path">{{ probe.url }}</td>
+          <td class="nowrap">HTTP {{ probe.expect_status }}</td>
+          <td>
+            {% if not probe.sent %}
+              <span class="badge muted">未发出</span>
+            {% elif probe.error %}
+              <span class="badge danger">{{ probe.error }}</span>
+            {% else %}
+              <span class="badge {{ 'ok' if probe.matched else 'danger' }}">HTTP {{ probe.status }}</span>
+            {% endif %}
+            {% if probe.note %}<div class="small-muted">{{ probe.note }}</div>{% endif %}
+          </td>
+          <td class="ttl">{{ probe.elapsed_ms ~ ' ms' if probe.elapsed_ms is not none else '—' }}</td>
+          <td>
+            {% if probe.matched %}
+              <span class="badge ok">符合</span>
+            {% elif probe.sent %}
+              <span class="badge danger">不符合</span>
+            {% else %}
+              <span class="small-muted">—</span>
+            {% endif %}
+          </td>
+        </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  {% else %}
+    <div class="empty">未发出任何探测（前置校验未通过）。</div>
+  {% endif %}
+</section>
+
+<p><a href="{{ url_for('panel.index') }}#tile-{{ result.tile_id }}">← 返回瓦片面板</a></p>
+{% endblock %}

@@ -163,7 +163,8 @@ tr:hover td { background: rgba(255, 255, 255, .015); }
 .small-muted { color: var(--muted); font-size: 12px; }
 
 .inline-form { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; margin: 0; }
-.inline-form input[name="path"] {
+.inline-form input[name="path"],
+.inline-form input[name="new_path"] {
   width: 240px;
   background: #10141a;
   border: 1px solid var(--line);
@@ -173,7 +174,8 @@ tr:hover td { background: rgba(255, 255, 255, .015); }
   font-family: var(--mono);
   font-size: 12px;
 }
-.inline-form input[name="ttl_seconds"] {
+.inline-form input[name="ttl_seconds"],
+.inline-form input[name="deadline_seconds"] {
   width: 84px;
   background: #10141a;
   border: 1px solid var(--line);

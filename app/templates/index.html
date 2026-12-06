@@ -102,6 +102,19 @@
                 <button class="btn small" type="submit">写入</button>
               </form>
             </details>
+            {% if state and state.cached %}
+            <details class="actions">
+              <summary>换址（探测源站）</summary>
+              <form class="inline-form" method="post"
+                    action="{{ url_for('panel.relocate', tile_id=tile.tile_id) }}">
+                <input name="new_path" placeholder="/tiles/v4/{{ tile.tile_id }}.webp" required>
+                <input name="deadline_seconds" type="number" min="1" max="{{ relocate_max_deadline }}"
+                       placeholder="{{ relocate_default_deadline }}" title="核验总时限（秒）">
+                <button class="btn small" type="submit">核验并换址</button>
+              </form>
+              <div class="small-muted">旧址须 404、新址须 200，均在总时限内确认才换址；沿用原到期时刻。</div>
+            </details>
+            {% endif %}
             <form class="inline-form" method="post" style="margin-top:6px"
                   action="{{ url_for('panel.invalidate_tile', tile_id=tile.tile_id) }}">
               <button class="btn small danger" type="submit">失效此瓦片</button>

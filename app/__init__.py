@@ -36,6 +36,15 @@ def create_app(
         PREWARM_LOCK_STALE_SECONDS=int(
             os.environ.get("PREWARM_LOCK_STALE_SECONDS", "15")
         ),
+        # Origin-verified relocation: probes go to this one origin, so a
+        # relocated path always stays on the same source site.
+        ORIGIN_BASE_URL=os.environ.get("ORIGIN_BASE_URL", "http://127.0.0.1:8000"),
+        RELOCATE_DEFAULT_DEADLINE_SECONDS=int(
+            os.environ.get("RELOCATE_DEFAULT_DEADLINE_SECONDS", "5")
+        ),
+        RELOCATE_MAX_DEADLINE_SECONDS=int(
+            os.environ.get("RELOCATE_MAX_DEADLINE_SECONDS", "30")
+        ),
     )
     if test_config:
         app.config.update(test_config)

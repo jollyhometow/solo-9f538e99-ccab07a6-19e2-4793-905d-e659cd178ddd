@@ -9,6 +9,8 @@ Actions
   POST /prewarm             start a background warm-up (single-flight)
   POST /tiles/<id>/write    write a new path with a fresh TTL
   POST /tiles/<id>/invalidate
+  POST /tiles/<id>/relocate verify with the origin (old 404 + new 200 inside
+                            one total deadline), then CAS the cached path
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from flask import (
 )
 
 from .prewarm import RunAlreadyActive, start_background_prewarm
+from .relocate import relocate_tile
 
 bp = Blueprint("panel", __name__)
 
@@ -101,6 +104,10 @@ def index():
         summary=summary,
         redis_error=redis_error,
         default_ttl=current_app.config["DEFAULT_WRITE_TTL_SECONDS"],
+        relocate_default_deadline=current_app.config[
+            "RELOCATE_DEFAULT_DEADLINE_SECONDS"
+        ],
+        relocate_max_deadline=current_app.config["RELOCATE_MAX_DEADLINE_SECONDS"],
     )
 
 
@@ -223,6 +230,68 @@ def invalidate_tile(tile_id: str):
     else:
         flash(f"{tile_id}: 原未缓存，已标记失效；后续预热不会回写旧路径", "warn")
     return redirect(_tile_anchor(tile_id))
+
+
+@bp.post("/tiles/<path:tile_id>/relocate")
+def relocate(tile_id: str):
+    """Verify old-404/new-200 with the origin, then CAS the cached path.
+
+    The result page is rendered directly (no redirect) so it can list the
+    probes actually sent; a failed verification never touches the cache.
+    """
+    if not _TILE_ID_RE.fullmatch(tile_id):
+        abort(404)
+    _find_snapshot_tile(tile_id)
+    raw_path = request.form.get("new_path", "").strip()
+    raw_deadline = request.form.get("deadline_seconds", "").strip()
+    max_len = current_app.config["MAX_WRITE_PATH_LENGTH"]
+    max_deadline = current_app.config["RELOCATE_MAX_DEADLINE_SECONDS"]
+
+    if not raw_path:
+        flash(f"{tile_id}: 新路径不能为空", "danger")
+        return redirect(_tile_anchor(tile_id))
+    if len(raw_path) > max_len:
+        flash(f"{tile_id}: 路径过长（上限 {max_len} 字符）", "danger")
+        return redirect(_tile_anchor(tile_id))
+    if any(ord(ch) < 32 for ch in raw_path):
+        flash(f"{tile_id}: 路径含控制字符", "danger")
+        return redirect(_tile_anchor(tile_id))
+    if (
+        not raw_path.startswith("/")
+        or raw_path.startswith("//")
+        or "://" in raw_path
+    ):
+        flash(
+            f"{tile_id}: 新路径必须是同一源站内的路径（以 / 开头，不含协议或主机）",
+            "danger",
+        )
+        return redirect(_tile_anchor(tile_id))
+    try:
+        deadline_seconds = (
+            int(raw_deadline)
+            if raw_deadline
+            else current_app.config["RELOCATE_DEFAULT_DEADLINE_SECONDS"]
+        )
+    except ValueError:
+        flash(f"{tile_id}: 核验总时限必须是整数秒", "danger")
+        return redirect(_tile_anchor(tile_id))
+    if deadline_seconds < 1 or deadline_seconds > max_deadline:
+        flash(f"{tile_id}: 核验总时限须在 1 到 {max_deadline} 秒之间", "danger")
+        return redirect(_tile_anchor(tile_id))
+
+    try:
+        result = relocate_tile(
+            _store(),
+            tile_id=tile_id,
+            new_path=raw_path,
+            deadline_seconds=deadline_seconds,
+            origin_base_url=current_app.config["ORIGIN_BASE_URL"],
+            now=_now(),
+        )
+    except redis_lib.RedisError as exc:
+        flash(f"{tile_id}: 换址失败，Redis 不可用: {exc}", "danger")
+        return redirect(_tile_anchor(tile_id))
+    return render_template("relocate_result.html", result=result, now=_now())
 
 
 @bp.get("/tiles/<path:tile_id>/status")
